@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <!-- resizes-content: con la tastiera aperta il pannello resta visibile sopra di essa -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <title>Radius Heatmap</title>
+  <meta name="description" content="Cerchi sulla mappa attorno alla tua posizione, con le zone in comune evidenziate.">
+  <meta name="theme-color" content="#e9ebe7">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="modulepreload" href="maplibre/maplibre-gl.mjs">
+  <link rel="stylesheet" href="maplibre/maplibre-gl.css">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <div id="map"></div>
+
+  <div id="legend" class="legend" hidden></div>
+
+  <p id="hint" class="hint" hidden>Tocca il mirino per creare un cerchio attorno a te, oppure un punto sulla mappa.</p>
+
+  <div id="dock" class="dock">
+    <button id="more" class="round" type="button" popovertarget="menu" aria-label="Altre azioni">
+      <svg viewBox="0 0 24 24"><g class="solid"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></g></svg>
+    </button>
+    <button id="locate" class="round main" type="button" aria-label="Nuovo cerchio dalla mia posizione">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22"/><circle class="solid" cx="12" cy="12" r="2.2"/></svg>
+    </button>
+    <button id="view" class="round" type="button">
+      <svg class="to-outline" viewBox="0 0 24 24"><circle cx="8.8" cy="12" r="6"/><circle cx="15.2" cy="12" r="6"/></svg>
+      <svg class="to-heat" viewBox="0 0 24 24"><g class="green"><circle cx="8.8" cy="12" r="6.8"/><circle cx="15.2" cy="12" r="6.8"/></g><path class="solid" d="M12 6a6.8 6.8 0 0 1 0 12a6.8 6.8 0 0 1 0-12z"/></svg>
+    </button>
+  </div>
+
+  <div id="menu" class="menu" popover>
+    <button id="show-all" type="button">Mostra tutti i cerchi</button>
+    <button id="share" type="button">Condividi il link</button>
+    <button id="clear" type="button" class="danger">Elimina tutti</button>
+  </div>
+
+  <form id="sheet" class="sheet" autocomplete="off" hidden>
+    <p id="status" class="status" role="status"></p>
+    <div class="field">
+      <label for="radius">Raggio</label>
+      <input id="radius" type="text" inputmode="decimal" enterkeyhint="done" maxlength="9" aria-describedby="status">
+      <div class="units" role="group" aria-label="Unità di misura">
+        <button type="button" data-unit="m" aria-label="metri">m</button>
+        <button type="button" data-unit="km" aria-label="chilometri">km</button>
+      </div>
+    </div>
+    <div class="actions">
+      <button id="discard" type="button">Annulla</button>
+      <button id="confirm" type="submit" class="primary">Crea cerchio</button>
+    </div>
+  </form>
+
+  <dialog id="import" class="dialog">
+    <form method="dialog">
+      <p id="import-text"></p>
+      <button value="add" class="primary">Aggiungi ai miei</button>
+      <button value="replace">Sostituisci i miei</button>
+      <button value="">Annulla</button>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden>
+    <span id="toast-text"></span>
+    <button id="toast-action" type="button"></button>
+  </div>
+</body>
+</html>
