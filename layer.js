@@ -1,5 +1,5 @@
-// Livello della mappa che disegna i cerchi con la scheda grafica.
-// Per ogni pixel conta quanti cerchi lo coprono e sceglie il colore in base al massimo.
+// Livello della mappa che disegna gli anelli con la scheda grafica.
+// Per ogni pixel conta quanti anelli lo coprono e sceglie il colore in base al massimo.
 import { EARTH, MAX_CIRCLES, RAD } from './geo.js';
 
 // Scala dei colori: da un solo cerchio (verde) alla zona più sovrapposta (nero), passando dal rosso.
@@ -35,7 +35,7 @@ precision highp float;
 uniform float u_height, u_ratio, u_k, u_top, u_max;
 uniform int u_count, u_selected;
 uniform bool u_heat;
-uniform vec4 u_circles[${MAX_CIRCLES}]; // centro x, y in px; sen²(r/2)·cosh y0; raggio in px
+uniform vec4 u_circles[${MAX_CIRCLES}]; // centro x, y in px; sen(r/2)·√cosh y0 del bordo esterno e interno
 uniform vec4 u_ramp[${RAMP.length}];
 out vec4 color;
 
@@ -64,13 +64,20 @@ void main() {
     vec4 c = u_circles[i];
     vec2 h = (p - c.xy) * u_k * .5;
     float sx = sins(h.x), sy = sinhs(h.y);
-    float d = (sqrt((sx * sx + sy * sy) / (c.z * ch)) - 1.) * c.w; // px dal bordo, negativi dentro
-    count += clamp(.5 - d * u_ratio, 0., 1.);
+    float s = sqrt((sx * sx + sy * sy) / ch), c0 = cosh(u_top - c.y * u_k);
+    float px = 2. * ch / (u_k * sqrt(max(c0 - s * s, .01 * c0))); // da differenze di s a px sullo schermo
+    float outer = (s - c.z) * px, inner = (s - c.w) * px; // px dai due bordi, negativi verso il centro
+    count += disc(outer, 0.) - disc(inner, 0.);
+    float wide = smoothstep(6., 14., inner - outer); // 0 = anello sottile sullo schermo
     if (i == u_selected) {
-      picked = stroke(d, 3.);
+      float w = mix(1.5, 3., wide);
+      picked = max(stroke(outer, w), stroke(inner, w));
     } else {
       float away = length(p - c.xy);
-      line = max(line, stroke(d, width));
+      // Sopra i colori i due bordi coprirebbero un anello sottile: restano solo se è largo,
+      // o se è così sottile che senza bordo non si vedrebbe.
+      float edge = u_heat ? max(wide, 1. - smoothstep(1., 3., inner - outer)) : 1.;
+      line = max(line, edge * max(stroke(outer, width), stroke(inner, width)));
       ring = max(ring, disc(away, 6.));
       dot_ = max(dot_, disc(away, 4.));
     }
@@ -90,7 +97,7 @@ export class CircleLayer {
   id = 'cerchi';
   type = 'custom';
   renderingMode = '2d';
-  circles = [];
+  rings = [];
   max = 0;
   selected = -1;
   heat = true;
@@ -116,16 +123,16 @@ export class CircleLayer {
   }
 
   render(gl) {
-    const { map, circles, locations: u } = this;
-    if (!circles.length) return;
+    const { map, rings, locations: u } = this;
+    if (!rings.length) return;
     // La mappa è sempre orientata a nord e piatta: bastano una scala e un'origine.
     const k = 2 * Math.PI / (512 * 2 ** map.getZoom()); // radianti per px
     const center = map.getCenter();
     const top = Math.asinh(Math.tan(center.lat * RAD)) + map.project(center).y * k;
-    circles.forEach((c, i) => {
+    rings.forEach((c, i) => {
       const { x, y } = map.project([c.lng, c.lat]);
-      const cosh = 1 / Math.cos(c.lat * RAD), a = c.r / EARTH;
-      this.#data.set([x, y, Math.sin(a / 2) ** 2 * cosh, a * cosh / k], i * 4);
+      const scale = Math.sqrt(1 / Math.cos(c.lat * RAD)), edge = r => Math.sin(r / EARTH / 2) * scale;
+      this.#data.set([x, y, edge(c.outer), c.inner > 0 ? edge(c.inner) : -1], i * 4);
     });
 
     gl.useProgram(this.program);
@@ -134,10 +141,10 @@ export class CircleLayer {
     gl.uniform1f(u.k, k);
     gl.uniform1f(u.top, top);
     gl.uniform1f(u.max, this.max);
-    gl.uniform1i(u.count, circles.length);
+    gl.uniform1i(u.count, rings.length);
     gl.uniform1i(u.selected, this.selected);
     gl.uniform1i(u.heat, this.heat);
-    gl.uniform4fv(u.circles, this.#data.subarray(0, circles.length * 4));
+    gl.uniform4fv(u.circles, this.#data.subarray(0, rings.length * 4));
     gl.uniform4fv(u.ramp, RAMP.flatMap(s => [...s.rgb.map(v => v / 255), s.alpha]));
     gl.disable(gl.DEPTH_TEST);
     gl.drawArrays(gl.TRIANGLES, 0, 3);

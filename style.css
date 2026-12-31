@@ -118,8 +118,11 @@ body:has(.toast:not([hidden])) .hint { visibility: hidden; } /* stesso posto: pr
   color: inherit;
   box-shadow: var(--shadow);
 }
-.menu button { display: block; width: 100%; padding: 13px 16px; border-radius: 12px; text-align: left; }
-.menu button:active { background: var(--fill); }
+.menu > button { display: block; width: 100%; padding: 13px 16px; border-radius: 12px; text-align: left; }
+.menu > button:active { background: var(--fill); }
+.menu p { margin: 8px 16px 6px; color: var(--muted); font-size: 15px; }
+.menu .units { margin: 0 8px 8px; }
+.menu .units button { flex: 1; padding: 0 6px; white-space: nowrap; }
 .danger { color: var(--red); }
 
 /* Pannello del cerchio */
@@ -157,6 +160,9 @@ body:has(.toast:not([hidden])) .hint { visibility: hidden; } /* stesso posto: pr
 .units button { min-width: 46px; height: 42px; padding: 0 10px; border-radius: 10px; font-weight: 600; color: var(--muted); }
 .units button[aria-pressed="true"] { background: var(--paper); color: var(--ink); box-shadow: 0 1px 2px rgb(20 24 29 / .2); }
 
+.kind { margin-top: 8px; }
+.kind button { flex: 1 1 auto; padding: 0 6px; font-size: 15px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
 .actions { display: flex; gap: 8px; margin-top: 12px; }
 .actions button, .dialog button { height: 52px; padding: 0 20px; border-radius: 16px; background: var(--fill); font-weight: 600; }
 .actions .primary { flex: 1; }
@@ -169,6 +175,7 @@ button.primary:disabled { background: #b9c2cb; }
   .field { padding-left: 8px; }
   .field label { position: absolute; clip-path: inset(50%); } /* resta per i lettori di schermo */
   .actions button { padding: 0 12px; }
+  .kind button { padding: 0 3px; font-size: 13px; }
 }
 
 /* Maniglie del cerchio aperto: area di tocco 48 px, segno più piccolo */

@@ -35,6 +35,12 @@
   </div>
 
   <div id="menu" class="menu" popover>
+    <p id="margin-label">Margine dei raggi esatti</p>
+    <div class="units" role="group" aria-labelledby="margin-label">
+      <button type="button" data-margin="5">±5 m</button>
+      <button type="button" data-margin="10">±10 m</button>
+      <button type="button" data-margin="25">±25 m</button>
+    </div>
     <button id="show-all" type="button">Mostra tutti i cerchi</button>
     <button id="share" type="button">Condividi il link</button>
     <button id="clear" type="button" class="danger">Elimina tutti</button>
@@ -43,12 +49,16 @@
   <form id="sheet" class="sheet" autocomplete="off" hidden>
     <p id="status" class="status" role="status"></p>
     <div class="field">
-      <label for="radius">Raggio</label>
+      <label id="radius-label" for="radius">Raggio</label>
       <input id="radius" type="text" inputmode="decimal" enterkeyhint="done" maxlength="9" aria-describedby="status">
       <div class="units" role="group" aria-label="Unità di misura">
         <button type="button" data-unit="m" aria-label="metri">m</button>
         <button type="button" data-unit="km" aria-label="chilometri">km</button>
       </div>
+    </div>
+    <div id="kind" class="units kind" role="group" aria-label="Raggio esatto o intervallo" hidden>
+      <button id="exact" type="button" data-band="">Esatto</button>
+      <button id="band" type="button" data-band="1">Intervallo di 1 km</button>
     </div>
     <div class="actions">
       <button id="discard" type="button">Annulla</button>

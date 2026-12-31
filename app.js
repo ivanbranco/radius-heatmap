@@ -1,13 +1,15 @@
 import * as maplibregl from './maplibre/maplibre-gl.mjs';
 import {
-  MAX_CIRCLES, bearing, bounds, decodeCircles, destination, distance, encodeCircles,
-  formatRadius, isCircle, maxOverlap, parseRadius, snapRadius, unitFor,
+  BAND, MAX_CIRCLES, bearing, bounds, decodeCircles, destination, distance, encodeCircles,
+  formatRadius, isBandStart, isCircle, maxOverlap, parseRadius, ringOf, snapBand, snapRadius, unitFor,
 } from './geo.js';
 import { CircleLayer, heatColor } from './layer.js';
 
 const $ = id => document.getElementById(id);
 const sheet = $('sheet'), dock = $('dock'), menu = $('menu'), radiusInput = $('radius');
 const unitButtons = [...document.querySelectorAll('[data-unit]')];
+const kindButtons = [...document.querySelectorAll('[data-band]')];
+const marginButtons = [...document.querySelectorAll('[data-margin]')];
 
 // ---------------------------------------------------------------- dati salvati sul telefono
 
@@ -21,12 +23,14 @@ function save(key, value) {
 }
 
 const circles = load('circles', []).filter(isCircle).slice(0, MAX_CIRCLES);
-const prefs = { heat: true, unit: 'm', radius: 500, tipSeen: false, ...load('prefs', {}) };
+const prefs = { heat: true, unit: 'm', radius: 500, band: false, margin: 10, tipSeen: false, ...load('prefs', {}) };
 
-// Il cerchio aperto nel pannello: { circle, isNew, source, unit, typed }.
+// Il cerchio aperto nel pannello: { circle, isNew, source, unit, band, typed }.
+// `band` vale solo in km: vedi isBand.
 // Con il GPS `circle` resta null finché non arriva la prima posizione.
 let editing = null;
 
+const rings = list => list.map(c => ringOf(c, prefs.margin));
 const saveCircles = () => save('circles', circles.filter(c => !(editing?.isNew && c === editing.circle)));
 
 function setCircles(list) {
@@ -66,7 +70,7 @@ map.on('webglcontextrestored', () => { if (map.isStyleLoaded()) addLayer(); });
 map.on('moveend', () => save('view', { center: map.getCenter().toArray(), zoom: map.getZoom() }));
 
 function fit(list, bottom = 0) {
-  map.fitBounds(bounds(list), {
+  map.fitBounds(bounds(rings(list)), {
     padding: { top: 72, left: 36, right: 36, bottom: bottom + 36 }, maxZoom: 19, duration: 600,
   });
 }
@@ -76,7 +80,7 @@ function fit(list, bottom = 0) {
 function fitEditing() {
   const c = editing?.circle;
   if (!c) return;
-  const [w, s, e, n] = bounds([c]), a = map.project([w, n]), b = map.project([e, s]);
+  const [w, s, e, n] = bounds(rings([c])), a = map.project([w, n]), b = map.project([e, s]);
   const { clientWidth, clientHeight } = map.getContainer();
   const fits = a.x > 32 && a.y > 4 && b.x < clientWidth - 32 && b.y < clientHeight - sheet.offsetHeight - 16;
   if (!fits || b.x - a.x < 110) fit([c], sheet.offsetHeight);
@@ -88,8 +92,8 @@ map.on('resize', () => fitSoon()); // la tastiera che si apre o si chiude cambia
 // ---------------------------------------------------------------- disegno
 
 function refresh() {
-  layer.circles = circles;
-  layer.max = maxOverlap(circles);
+  layer.rings = rings(circles);
+  layer.max = maxOverlap(layer.rings);
   layer.selected = circles.indexOf(editing?.circle);
   layer.heat = prefs.heat;
   map.triggerRepaint();
@@ -138,7 +142,7 @@ function onMap(lngLat) {
 function placeHandles() {
   const c = editing.circle;
   centerHandle.setLngLat(c);
-  edgeHandle.setLngLat(destination(c, c.r, edgeAngle));
+  edgeHandle.setLngLat(destination(c, c.band ? ringOf(c).outer : c.r, edgeAngle));
   if (!centerHandle.getElement().isConnected) {
     centerHandle.addTo(map);
     edgeHandle.addTo(map); // aggiunta dopo: resta sopra quando il cerchio è piccolo
@@ -157,10 +161,15 @@ centerHandle.on('drag', () => {
 });
 edgeHandle.on('drag', () => {
   const c = editing.circle, p = edgeHandle.getLngLat();
-  c.r = snapRadius(distance(c, p));
   edgeAngle = bearing(c, p);
-  if (c.r >= 10_000) editing.unit = 'km';
-  if (c.r < 100) editing.unit = 'm';
+  if (c.band) {
+    c.r = snapBand(distance(c, p) - BAND / 2); // il bordo esterno va al km intero più vicino
+  } else {
+    c.r = snapRadius(distance(c, p));
+    editing.band = false; // passando da m a km un raggio esatto resta esatto
+    if (c.r >= 10_000) editing.unit = 'km';
+    if (c.r < 100) editing.unit = 'm';
+  }
   editing.typed = false;
   showRadius(c.r);
   placeHandles();
@@ -171,7 +180,10 @@ for (const h of [centerHandle, edgeHandle]) h.on('dragend', () => { saveCircles(
 // ---------------------------------------------------------------- pannello
 
 function openSheet(circle, { isNew, source, position }) {
-  editing = { circle, isNew, source, position, unit: isNew ? prefs.unit : unitFor(circle.r), typed: false };
+  editing = {
+    circle, isNew, source, position, typed: false,
+    unit: isNew ? prefs.unit : unitFor(circle.r), band: isNew ? prefs.band : !!circle.band,
+  };
   clearTimeout(tapTimer);
   $('toast').hidden = true; // un avviso ancora visibile coprirebbe il pannello
   if (isNew && circle) circles.push(circle);
@@ -192,7 +204,7 @@ function openSheet(circle, { isNew, source, position }) {
 }
 
 function closeSheet(keep) {
-  const { circle, isNew, unit, watcher } = editing;
+  const { circle, isNew, unit, band, watcher } = editing;
   stopGps();
   editing = null;
   watcher?.destroy();
@@ -202,6 +214,7 @@ function closeSheet(keep) {
   if (circle && !keep) circles.splice(circles.indexOf(circle), 1);
   if (keep && isNew) {
     Object.assign(prefs, { radius: circle.r, unit });
+    if (unit === 'km') prefs.band = band;
     if (!prefs.tipSeen) toast('Tocca il centro di un cerchio per modificarlo o eliminarlo.');
     prefs.tipSeen = true;
     save('prefs', prefs);
@@ -211,26 +224,39 @@ function closeSheet(keep) {
   refresh();
 }
 
+const isBand = () => editing.unit === 'km' && editing.band;
+
 function showRadius(r) {
-  radiusInput.value = formatRadius(r, editing.unit);
-  for (const b of unitButtons) b.ariaPressed = b.dataset.unit === editing.unit;
+  radiusInput.value = formatRadius(isBand() ? snapBand(r) : r, editing.unit);
   readRadius();
 }
 
 // Applica al cerchio il numero scritto nel campo, se è valido.
 function readRadius() {
-  const r = parseRadius(radiusInput.value, editing.unit);
+  let r = parseRadius(radiusInput.value, editing.unit);
+  if (isBand() && !isBandStart(r)) r = null;
   editing.invalid = r === null;
   radiusInput.ariaInvalid = editing.invalid;
   $('confirm').disabled = editing.invalid || !editing.circle;
+  showUnits(r);
   showStatus();
   return r;
+}
+
+function showUnits(r) {
+  const km = x => formatRadius(x, 'km');
+  for (const b of unitButtons) b.ariaPressed = b.dataset.unit === editing.unit;
+  for (const b of kindButtons) b.ariaPressed = !!b.dataset.band === isBand();
+  $('kind').hidden = editing.unit !== 'km';
+  $('radius-label').textContent = isBand() ? 'Da' : 'Raggio';
+  $('exact').textContent = `Esatto ±${prefs.margin} m`;
+  $('band').textContent = isBand() && r !== null ? `Intervallo ${km(r)}–${km(r + BAND)} km` : 'Intervallo di 1 km';
 }
 
 function applyTypedRadius() {
   const r = readRadius();
   if (r === null || !editing.circle) return;
-  editing.circle.r = r;
+  Object.assign(editing.circle, { r, band: isBand() || undefined });
   placeHandles();
   saveCircles();
   refresh();
@@ -241,7 +267,8 @@ function showStatus() {
   const { source, isNew, circle, invalid, accuracy, position: [index, total] = [] } = editing;
   const around = accuracy >= 1000 ? `${formatRadius(Math.round(accuracy / 100) * 100, 'km')} km` : `${Math.round(accuracy)} m`;
   $('status').classList.toggle('error', !!invalid);
-  $('status').textContent = invalid ? 'Scrivi un raggio tra 1 m e 5000 km'
+  $('status').textContent = invalid && isBand() ? 'Per un intervallo scrivi km interi, da 1 a 4999'
+    : invalid ? 'Scrivi un raggio tra 1 m e 5000 km'
     : total > 1 ? `Cerchio ${index} di ${total} in questo punto: tocca ancora il centro per il successivo.`
     : !isNew ? 'Modifica il cerchio'
     : source === 'map' ? 'Punto scelto sulla mappa'
@@ -258,10 +285,22 @@ for (const b of unitButtons) {
     const r = parseRadius(radiusInput.value, editing.unit);
     editing.unit = b.dataset.unit;
     // Numero appena scritto: "2" e poi "km" vuol dire 2 km. Numero già presente: si converte.
-    if (editing.typed || r === null) for (const x of unitButtons) x.ariaPressed = x === b;
-    else showRadius(r);
+    if (!editing.typed && r !== null) showRadius(r);
     applyTypedRadius();
     if (document.activeElement === radiusInput && !editing.typed) radiusInput.select();
+  };
+}
+
+for (const b of kindButtons) {
+  b.onmousedown = e => e.preventDefault();
+  b.onclick = () => {
+    if (!!b.dataset.band === editing.band) return;
+    const r = parseRadius(radiusInput.value, editing.unit) ?? editing.circle?.r ?? prefs.radius;
+    editing.band = !!b.dataset.band;
+    editing.typed = false;
+    showRadius(r); // un raggio di 1,5 km diventa l'intervallo 1–2 km
+    applyTypedRadius();
+    if (document.activeElement === radiusInput) radiusInput.select();
   };
 }
 
@@ -283,6 +322,9 @@ function hasRoom() {
 
 let gpsWatch = null;
 
+// Il raggio, o l'intervallo, dell'ultimo cerchio creato.
+const lastRadius = () => ({ r: prefs.radius, band: (prefs.unit === 'km' && prefs.band) || undefined });
+
 $('locate').onclick = () => {
   if (!hasRoom()) return;
   if (!window.isSecureContext || !navigator.geolocation) {
@@ -301,7 +343,9 @@ $('locate').onclick = () => {
     best = fix;
     editing.accuracy = fix.accuracy;
     if (first) {
-      editing.circle = { lat: fix.lat, lng: fix.lng, r: parseRadius(radiusInput.value, editing.unit) ?? prefs.radius };
+      editing.circle = { lat: fix.lat, lng: fix.lng, ...lastRadius() };
+      const r = readRadius();
+      if (r !== null) Object.assign(editing.circle, { r, band: isBand() || undefined });
       circles.push(editing.circle);
     } else {
       Object.assign(editing.circle, { lat: fix.lat, lng: fix.lng });
@@ -347,7 +391,7 @@ map.on('click', ({ point, lngLat, originalEvent }) => {
   if (open || !hasRoom()) return;
   // Breve attesa per distinguere il tocco singolo dal doppio tocco che ingrandisce.
   tapTimer = setTimeout(() => {
-    openSheet({ ...onMap(lngLat), r: prefs.radius }, { isNew: true, source: 'map' });
+    openSheet({ ...onMap(lngLat), ...lastRadius() }, { isNew: true, source: 'map' });
   }, 280);
 });
 for (const type of ['mousedown', 'touchstart', 'movestart']) map.on(type, () => clearTimeout(tapTimer));
@@ -359,6 +403,19 @@ $('view').onclick = () => {
   save('prefs', prefs);
   refresh();
 };
+
+function showMargin() {
+  for (const b of marginButtons) b.ariaPressed = Number(b.dataset.margin) === prefs.margin;
+}
+for (const b of marginButtons) {
+  b.onclick = () => { // il menu resta aperto, per provare i margini guardando la mappa
+    prefs.margin = Number(b.dataset.margin);
+    save('prefs', prefs);
+    showMargin();
+    refresh();
+  };
+}
+showMargin();
 
 $('show-all').onclick = () => { menu.hidePopover(); fit(circles, dock.offsetHeight); };
 

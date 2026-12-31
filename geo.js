@@ -1,9 +1,12 @@
 // Calcoli sui cerchi: solo numeri, niente mappa né interfaccia.
-// Un cerchio è { lat, lng, r } con r in metri.
+// Un cerchio è { lat, lng, r } con r in metri. Con `band: true` non è un raggio esatto
+// ma un intervallo di un km: da r (km interi) a r + 1 km.
+// Sulla mappa ogni cerchio diventa un anello { lat, lng, inner, outer }: vedi ringOf.
 
 export const EARTH = 6371008.8; // raggio medio terrestre, in metri
 export const MIN_RADIUS = 1;
 export const MAX_RADIUS = 5_000_000;
+export const BAND = 1000; // ampiezza di un intervallo
 export const MAX_CIRCLES = 200;
 export const RAD = Math.PI / 180;
 
@@ -35,11 +38,17 @@ export function destination(from, meters, direction) {
   return { lat: lat / RAD, lng: lng / RAD };
 }
 
-// Riquadro [ovest, sud, est, nord] che contiene tutti i cerchi dati.
-export function bounds(circles) {
+// La zona da colorare: l'intervallo, oppure il raggio esatto più o meno `margin` metri.
+// Se il raggio non supera il margine il buco sparisce e resta un cerchio pieno.
+export const ringOf = ({ lat, lng, r, band }, margin) => (band
+  ? { lat, lng, inner: r, outer: r + BAND }
+  : { lat, lng, inner: Math.max(0, r - margin), outer: r + margin });
+
+// Riquadro [ovest, sud, est, nord] che contiene tutti gli anelli dati.
+export function bounds(rings) {
   const box = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const c of circles) {
-    const d = c.r / EARTH, lat = c.lat * RAD;
+  for (const c of rings) {
+    const d = c.outer / EARTH, lat = c.lat * RAD;
     // Se il cerchio contiene un polo, abbraccia tutte le longitudini.
     const half = Math.abs(lat) + d < Math.PI / 2 ? Math.asin(Math.sin(d) / Math.cos(lat)) / RAD : 180;
     box[0] = Math.min(box[0], c.lng - half);
@@ -50,38 +59,45 @@ export function bounds(circles) {
   return box;
 }
 
-// Quanti cerchi si sovrappongono nella zona più coperta.
-// Quella zona è sempre delimitata da archi di cerchi che la contengono: basta quindi
-// percorrere ogni circonferenza e contare quanti altri cerchi ne coprono ogni tratto.
-export function maxOverlap(circles) {
+// Quanti anelli si sovrappongono nella zona più coperta.
+// Quella zona è sempre delimitata da archi di bordi (esterni o interni) di anelli che la
+// contengono: basta quindi percorrere ogni bordo e contare quanti altri anelli ne coprono
+// ogni tratto. Si cammina 1 mm dentro l'anello, così i bordi che coincidono non si confondono.
+export function maxOverlap(rings) {
   let best = 0;
-  const enter = new Float64Array(circles.length), exit = new Float64Array(circles.length);
-  for (const a of circles) {
-    const ra = a.r / EARTH;
-    let count = 1; // a stesso, più i cerchi che coprono il punto di partenza del giro
-    let arcs = 0;
-    for (const b of circles) {
-      if (b === a) continue;
-      const rb = b.r / EARTH, d = distance(a, b) / EARTH;
-      if (d >= ra + rb) continue; // lontani
-      if (d + ra <= rb) { count++; continue; } // a è tutto dentro b
-      if (d + rb <= ra) continue; // b è tutto dentro a e non ne tocca il bordo
-      const q = (2 * (hav(ra) + hav(d) - hav(rb)) - 4 * hav(ra) * hav(d)) / (Math.sin(ra) * Math.sin(d));
-      const half = Math.acos(Math.max(-1, Math.min(1, q)));
-      const start = (((bearing(a, b) - half) % TAU) + TAU) % TAU;
-      const end = start + 2 * half;
-      if (end > TAU) count++;
-      enter[arcs] = start;
-      exit[arcs] = end > TAU ? end - TAU : end;
-      arcs++;
-    }
-    best = Math.max(best, count);
-    const exits = exit.subarray(0, arcs).sort();
-    let gone = 0;
-    for (const angle of enter.subarray(0, arcs).sort()) {
-      // A parità di angolo prima si esce e poi si entra: due archi che si toccano non si sommano.
-      while (exits[gone] <= angle) { count--; gone++; }
-      best = Math.max(best, ++count);
+  const enter = new Float64Array(rings.length * 2), exit = new Float64Array(rings.length * 2);
+  for (const a of rings) {
+    const others = rings.filter(b => b !== a).map(b => ({ b, d: distance(a, b) / EARTH, to: bearing(a, b) }));
+    for (const path of a.inner > 0 ? [a.outer - 0.001, a.inner + 0.001] : [a.outer - 0.001]) {
+      const ra = path / EARTH;
+      let count = 1; // a stesso, più gli anelli che coprono il punto di partenza del giro
+      let arcs = 0;
+      for (const { b, d, to } of others) {
+        // Un anello è il disco esterno (+1) meno il disco interno (-1).
+        for (const sign of b.inner > 0 ? [1, -1] : [1]) {
+          const rb = (sign > 0 ? b.outer : b.inner) / EARTH;
+          if (d >= ra + rb) continue; // lontani
+          if (d + ra <= rb) { count += sign; continue; } // il giro è tutto dentro il disco
+          if (d + rb <= ra) continue; // il disco è tutto dentro il giro e non lo tocca
+          const q = (2 * (hav(ra) + hav(d) - hav(rb)) - 4 * hav(ra) * hav(d)) / (Math.sin(ra) * Math.sin(d));
+          const half = Math.acos(Math.max(-1, Math.min(1, q)));
+          const start = (((to - half) % TAU) + TAU) % TAU;
+          let end = start + 2 * half;
+          if (end > TAU) { count += sign; end -= TAU; }
+          // Entrare nel buco vuol dire uscire dall'anello, e viceversa.
+          enter[arcs] = sign > 0 ? start : end;
+          exit[arcs] = sign > 0 ? end : start;
+          arcs++;
+        }
+      }
+      best = Math.max(best, count);
+      const exits = exit.subarray(0, arcs).sort();
+      let gone = 0;
+      for (const angle of enter.subarray(0, arcs).sort()) {
+        // A parità di angolo prima si esce e poi si entra: due archi che si toccano non si sommano.
+        while (exits[gone] <= angle) { count--; gone++; }
+        best = Math.max(best, ++count);
+      }
     }
   }
   return best;
@@ -111,13 +127,21 @@ export function snapRadius(r) {
   return Math.max(MIN_RADIUS, Math.min(MAX_RADIUS, Math.round(r / step) * step));
 }
 
-export const isCircle = c => [c?.lat, c?.lng, c?.r].every(Number.isFinite)
-  && Math.abs(c.lat) <= 85 && Math.abs(c.lng) <= 180 && c.r >= MIN_RADIUS && c.r <= MAX_RADIUS;
+// Gli intervalli partono da un km intero: 1–2 km, 2–3 km…
+export const isBandStart = r => r >= BAND && r <= MAX_RADIUS - BAND && r % BAND === 0;
+export const snapBand = r => Math.max(BAND, Math.min(MAX_RADIUS - BAND, Math.floor(r / BAND) * BAND));
 
-// Testo da mettere dopo il # nel link: lat_lng_raggio~lat_lng_raggio…
+export const isCircle = c => [c?.lat, c?.lng, c?.r].every(Number.isFinite)
+  && Math.abs(c.lat) <= 85 && Math.abs(c.lng) <= 180 && c.r >= MIN_RADIUS && c.r <= MAX_RADIUS
+  && (!c.band || isBandStart(c.r));
+
+// Testo da mettere dopo il # nel link: lat_lng_raggio~lat_lng_raggio… Gli intervalli hanno in più "_km".
 export const encodeCircles = circles => circles
-  .map(c => [c.lat.toFixed(6), c.lng.toFixed(6), Number(c.r.toFixed(1))].join('_')).join('~');
+  .map(c => [c.lat.toFixed(6), c.lng.toFixed(6), Number(c.r.toFixed(1)), ...(c.band ? ['km'] : [])].join('_')).join('~');
 
 export const decodeCircles = text => text.split('~')
-  .map(part => { const [lat, lng, r] = part.split('_').map(parseFloat); return { lat, lng, r }; })
+  .map(part => {
+    const [lat, lng, r] = part.split('_').map(parseFloat);
+    return { lat, lng, r, ...(part.endsWith('_km') && { band: true }) };
+  })
   .filter(isCircle).slice(0, MAX_CIRCLES);
