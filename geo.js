@@ -38,11 +38,14 @@ export function destination(from, meters, direction) {
   return { lat: lat / RAD, lng: lng / RAD };
 }
 
-// La zona da colorare: l'intervallo, oppure il raggio esatto più o meno `margin` metri.
+// Il bordo esterno senza margine: la fine dell'intervallo, oppure il raggio esatto.
+export const outerRadius = ({ r, band }) => (band ? r + BAND : r);
+
+// La zona da colorare: l'intervallo o il raggio esatto, allargati di `margin` metri per lato.
 // Se il raggio non supera il margine il buco sparisce e resta un cerchio pieno.
-export const ringOf = ({ lat, lng, r, band }, margin) => (band
-  ? { lat, lng, inner: r, outer: r + BAND }
-  : { lat, lng, inner: Math.max(0, r - margin), outer: r + margin });
+export const ringOf = (c, margin) => ({
+  lat: c.lat, lng: c.lng, inner: Math.max(0, c.r - margin), outer: outerRadius(c) + margin,
+});
 
 // Riquadro [ovest, sud, est, nord] che contiene tutti gli anelli dati.
 export function bounds(rings) {

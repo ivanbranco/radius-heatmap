@@ -1,7 +1,7 @@
 import * as maplibregl from './maplibre/maplibre-gl.mjs';
 import {
   BAND, MAX_CIRCLES, bearing, bounds, decodeCircles, destination, distance, encodeCircles,
-  formatRadius, isBandStart, isCircle, maxOverlap, parseRadius, ringOf, snapBand, snapRadius, unitFor,
+  formatRadius, isBandStart, isCircle, maxOverlap, outerRadius, parseRadius, ringOf, snapBand, snapRadius, unitFor,
 } from './geo.js';
 import { CircleLayer, heatColor } from './layer.js';
 
@@ -142,7 +142,7 @@ function onMap(lngLat) {
 function placeHandles() {
   const c = editing.circle;
   centerHandle.setLngLat(c);
-  edgeHandle.setLngLat(destination(c, c.band ? ringOf(c).outer : c.r, edgeAngle));
+  edgeHandle.setLngLat(destination(c, outerRadius(c), edgeAngle));
   if (!centerHandle.getElement().isConnected) {
     centerHandle.addTo(map);
     edgeHandle.addTo(map); // aggiunta dopo: resta sopra quando il cerchio è piccolo
@@ -250,7 +250,7 @@ function showUnits(r) {
   $('kind').hidden = editing.unit !== 'km';
   $('radius-label').textContent = isBand() ? 'Da' : 'Raggio';
   $('exact').textContent = `Esatto ±${prefs.margin} m`;
-  $('band').textContent = isBand() && r !== null ? `Intervallo ${km(r)}–${km(r + BAND)} km` : 'Intervallo di 1 km';
+  $('band').textContent = isBand() && r !== null ? `${km(r)}–${km(r + BAND)} km ±${prefs.margin} m` : 'Intervallo di 1 km';
 }
 
 function applyTypedRadius() {
