@@ -1,7 +1,8 @@
 import * as maplibregl from './maplibre/maplibre-gl.mjs';
 import {
-  BAND, MAX_CIRCLES, bearing, bounds, decodeCircles, destination, distance, encodeCircles,
-  formatRadius, isBandStart, isCircle, maxOverlap, outerRadius, parseRadius, ringOf, snapBand, snapRadius, unitFor,
+  BAND, EARTH, MAX_CIRCLES, RAD, bearing, bounds, centroid, decodeCircles, destination, distance, encodeCircles,
+  formatRadius, geoUri, isBandStart, isCircle, maxOverlap, outerRadius, parseRadius, pickPoint, ringOf, snapBand,
+  snapRadius, unitFor,
 } from './geo.js';
 import { CircleLayer, heatColor } from './layer.js';
 
@@ -44,7 +45,7 @@ function setCircles(list) {
 const layer = new CircleLayer();
 const map = new maplibregl.Map({
   container: 'map',
-  style: new URL('map-style.json', location.href).href,
+  style: 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json', // Voyager di CARTO
   center: [12.5, 42.3], // Italia, solo al primo avvio
   zoom: 4.8,
   ...load('view', {}),
@@ -53,18 +54,43 @@ const map = new maplibregl.Map({
   dragRotate: false,
   touchPitch: false,
   attributionControl: false,
-  locale: { 'Map.Title': 'Mappa' },
+  locale: {
+    'Map.Title': 'Mappa',
+    'GeolocateControl.FindMyLocation': 'Segui la mia posizione',
+    'GeolocateControl.LocationNotAvailable': 'Posizione non disponibile',
+  },
 });
 map.touchZoomRotate.disableRotation();
 map.keyboard.disableRotation();
 map.addControl(new maplibregl.AttributionControl({ compact: false }), 'bottom-left'); // crediti obbligatori
 
-// Sotto le scritte, così i nomi delle strade restano leggibili sopra i colori.
+// La mia posizione, aggiornata mentre ci si muove. Il primo tocco la segue, il secondo la spegne;
+// se si sposta la mappa il punto resta e un altro tocco torna a seguirlo.
+const follow = new maplibregl.GeolocateControl({
+  positionOptions: { enableHighAccuracy: true, timeout: 20_000 },
+  fitBoundsOptions: { maxZoom: 16 },
+  trackUserLocation: true,
+});
+map.addControl(follow, 'top-right');
+follow.on('error', error => {
+  if (error.code === error.PERMISSION_DENIED) toast('Posizione non consentita. Attivala nelle autorizzazioni e riapri l’app.');
+});
+
+// Sopra strade ed edifici ma sotto le scritte, così i nomi restano leggibili sopra i colori.
+// Voyager ha una scritta anche in mezzo alle strade: conta la prima dopo l'ultimo livello disegnato.
 function addLayer() {
   if (map.getLayer(layer.id)) return;
-  map.addLayer(layer, map.getStyle().layers.find(l => l.type === 'symbol')?.id);
+  const { layers } = map.getStyle();
+  map.addLayer(layer, layers[layers.findLastIndex(l => l.type !== 'symbol') + 1]?.id);
 }
-map.on('style.load', addLayer);
+// Voyager scrive le città in inglese: meglio i nomi italiani o, se mancano, quelli locali.
+function useItalianNames() {
+  for (const { id, layout } of map.getStyle().layers) {
+    const text = JSON.stringify(layout?.['text-field'] ?? '');
+    if (text.includes('"name:en"')) map.setLayoutProperty(id, 'text-field', JSON.parse(text.replaceAll('"name:en"', '"name:it"')));
+  }
+}
+map.on('style.load', () => { useItalianNames(); addLayer(); });
 // Android può togliere la scheda grafica alle app in secondo piano: al ritorno il livello va rimesso.
 map.on('webglcontextrestored', () => { if (map.isStyleLoaded()) addLayer(); });
 map.on('moveend', () => save('view', { center: map.getCenter().toArray(), zoom: map.getZoom() }));
@@ -215,7 +241,7 @@ function closeSheet(keep) {
   if (keep && isNew) {
     Object.assign(prefs, { radius: circle.r, unit });
     if (unit === 'km') prefs.band = band;
-    if (!prefs.tipSeen) toast('Tocca il centro di un cerchio per modificarlo o eliminarlo.');
+    if (!prefs.tipSeen) toast('Tocca il centro di un cerchio per modificarlo, un’area colorata per aprirla in un’altra app.');
     prefs.tipSeen = true;
     save('prefs', prefs);
     navigator.storage?.persist?.(); // chiede a Chrome di non cancellare i dati se manca spazio
@@ -388,12 +414,28 @@ map.on('click', ({ point, lngLat, originalEvent }) => {
   if (open && next === open) return;
   if (open) closeSheet(true);
   if (next) { openSheet(next, { isNew: false, position: [near.indexOf(next) + 1, near.length] }); return; }
-  if (open || !hasRoom()) return;
+  if (open) return;
+  // Con i colori accesi un'area colorata si apre in un'altra app; con i soli contorni si crea un cerchio.
+  const at = onMap(lngLat), pixel = 2 * Math.PI * EARTH * Math.cos(at.lat * RAD) / (512 * 2 ** map.getZoom());
+  const area = prefs.heat ? pickPoint(layer.rings, at, 10 * pixel) : null;
+  if (!area && !hasRoom()) return;
   // Breve attesa per distinguere il tocco singolo dal doppio tocco che ingrandisce.
   tapTimer = setTimeout(() => {
+    if (area) { openArea(area); return; }
     openSheet({ ...onMap(lngLat), ...lastRadius() }, { isNew: true, source: 'map' });
   }, 280);
 });
+
+// Android propone le app di mappe installate. Se non se ne apre nessuna restano le coordinate da copiare.
+function openArea(point) {
+  const center = centroid(layer.rings, point);
+  const text = `${center.lat.toFixed(6)}, ${center.lng.toFixed(6)}`;
+  toast(`Centro dell’area: ${text}`,'Copia', () => {
+    navigator.clipboard?.writeText(text).catch(() => toast('Copia non riuscita.'));
+  });
+  location.href = geoUri(center);
+}
+
 for (const type of ['mousedown', 'touchstart', 'movestart']) map.on(type, () => clearTimeout(tapTimer));
 
 // ---------------------------------------------------------------- colori / contorni e menu

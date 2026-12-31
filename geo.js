@@ -106,6 +106,146 @@ export function maxOverlap(rings) {
   return best;
 }
 
+// Il punto più interessante entro `reach` metri da un tocco: quello coperto da più anelli e, a parità,
+// il più vicino. Il dito è impreciso e un anello di 20 m visto da lontano è più sottile di un pixel:
+// oltre a una griglia si provano quindi il centro di ogni anello e gli incroci fra coppie di anelli.
+// Restituisce null se lì vicino non c'è nulla di colorato.
+export function pickPoint(rings, at, reach) {
+  const near = [];
+  for (const c of rings) {
+    const d = distance(c, at), mid = (c.inner + c.outer) / 2;
+    if (d > c.inner - reach && d < c.outer + reach) near.push({ c, d, mid });
+  }
+  const points = [at];
+  for (let i = 1; i <= 5; i++) {
+    for (let k = 0; k < 6 * i; k++) points.push(destination(at, reach * i / 5, TAU * k / (6 * i)));
+  }
+  near.forEach(({ c, mid }, i) => {
+    points.push(destination(c, mid, bearing(c, at)));
+    for (const { c: b, mid: other } of near.slice(i + 1)) {
+      const cross = crossing(c, mid, b, other);
+      if (cross) for (const side of [-1, 1]) points.push(destination(c, mid, cross.to + side * cross.half));
+    }
+  });
+  let best = null;
+  for (const p of points) {
+    const away = distance(at, p);
+    if (away > reach * 1.001) continue;
+    const count = near.filter(({ c }) => { const d = distance(c, p); return d >= c.inner && d <= c.outer; }).length;
+    if (count && (!best || count > best.count || (count === best.count && away < best.away))) best = { p, count, away };
+  }
+  return best?.p ?? null;
+}
+
+// Dove il cerchio (a, ra) attraversa il cerchio (b, rb): alle direzioni to ± half viste da a.
+// Restituisce null se i due bordi non si incrociano. Raggi in metri.
+function crossing(a, ra, b, rb) {
+  const d = distance(a, b);
+  if (d >= ra + rb || d <= Math.abs(ra - rb)) return null;
+  const x = ra / EARTH, y = rb / EARTH, z = d / EARTH;
+  const q = (2 * (hav(x) + hav(z) - hav(y)) - 4 * hav(x) * hav(z)) / (Math.sin(x) * Math.sin(z));
+  return { to: bearing(a, b), half: Math.acos(Math.max(-1, Math.min(1, q))) };
+}
+
+// Baricentro della zona di un solo colore che contiene il punto `at`.
+// I bordi degli anelli dividono la mappa in zone: si raccolgono gli archi che delimitano quella di
+// `at`, si uniscono in contorni chiusi e si calcola il baricentro del contorno esterno meno i buchi.
+export function centroid(rings, at) {
+  const edges = [];
+  for (const c of rings) {
+    for (const r of c.inner > 0 ? [c.outer, c.inner] : [c.outer]) {
+      if (edges.some(e => Math.abs(e.r - r) < 0.001 && distance(e.c, c) < 0.001)) continue; // bordi uguali
+      edges.push({ c, r, has: distance(c, at) < r });
+    }
+  }
+
+  const arcs = [];
+  for (const e of edges) {
+    const cuts = [];
+    let allowed = true;
+    for (const o of edges) {
+      if (o === e) continue;
+      const cross = crossing(e.c, e.r, o.c, o.r);
+      if (cross) cuts.push({ ...cross, has: o.has });
+      else if ((distance(e.c, o.c) < o.r && e.r < o.r) !== o.has) { allowed = false; break; }
+    }
+    if (!allowed) continue;
+    const angles = cuts.flatMap(({ to, half }) => [to - half, to + half])
+      .map(x => ((x % TAU) + TAU) % TAU).sort((x, y) => x - y);
+    if (!angles.length) angles.push(0);
+    angles.forEach((from, i) => {
+      const span = (angles[i + 1] ?? angles[0] + TAU) - from, middle = from + span / 2;
+      if (!cuts.every(({ to, half, has }) => (Math.cos(middle - to) > Math.cos(half)) === has)) return;
+      // Abbastanza punti da restare entro 10 cm dall'arco vero.
+      const n = Math.ceil(span / Math.min(0.05, Math.sqrt(0.8 / e.r))) + 1;
+      const points = Array.from({ length: n + 1 }, (_, k) => destination(e.c, e.r, from + span * k / n));
+      arcs.push(e.has ? points.reverse() : points); // la zona resta sempre a sinistra
+    });
+  }
+
+  const loops = [];
+  while (arcs.length) {
+    const loop = arcs.pop();
+    for (;;) {
+      const end = loop.at(-1);
+      let next = -1, gap = distance(end, loop[0]);
+      arcs.forEach((arc, i) => { const d = distance(end, arc[0]); if (d < gap) { gap = d; next = i; } });
+      if (next < 0) break;
+      for (const p of arcs.splice(next, 1)[0]) loop.push(p);
+    }
+    loops.push(loop);
+  }
+
+  // Contorni sul piano attorno ad `at`: area positiva = bordo esterno, negativa = buco.
+  const flat = loops.map(loop => { const xy = project(loop, at); return { loop, xy, area: moments(xy).area }; });
+  const around = ([x, y]) => flat.filter(f => f.area > 0 && contains(f.xy, x, y)).sort((a, b) => a.area - b.area)[0];
+  const outside = around([0, 0]);
+  if (!outside) return { lat: at.lat, lng: at.lng }; // tocco esattamente sul bordo
+  const zone = [outside, ...flat.filter(f => f.area < 0 && around(f.xy[0]) === outside)].map(f => f.loop);
+
+  // Si riproietta attorno al risultato, così il baricentro è giusto anche per zone di migliaia di km.
+  let center = at;
+  for (let i = 0; i < 20; i++) {
+    let area = 0, x = 0, y = 0;
+    for (const loop of zone) { const m = moments(project(loop, center)); area += m.area; x += m.x; y += m.y; }
+    x /= area; y /= area;
+    const shift = Math.hypot(x, y);
+    center = destination(center, 2 * EARTH * Math.asin(Math.min(1, shift / 2 / EARTH)), Math.atan2(x, y));
+    if (shift < 0.01) break;
+  }
+  return { lat: center.lat, lng: ((center.lng + 540) % 360) - 180 };
+}
+
+// Proiezione che conserva le aree, in metri verso est e verso nord dal centro.
+const project = (points, center) => points.map(p => {
+  const d = 2 * EARTH * Math.sin(distance(center, p) / EARTH / 2), to = bearing(center, p);
+  return [d * Math.sin(to), d * Math.cos(to)];
+});
+
+// Area con segno di un poligono, e area per baricentro.
+function moments(xy) {
+  let area = 0, x = 0, y = 0;
+  xy.forEach(([bx, by], i) => {
+    const [ax, ay] = xy.at(i - 1), w = (ax * by - bx * ay) / 2;
+    area += w; x += w * (ax + bx) / 3; y += w * (ay + by) / 3;
+  });
+  return { area, x, y };
+}
+
+function contains(xy, x, y) {
+  let inside = false;
+  xy.forEach(([bx, by], i) => {
+    const [ax, ay] = xy.at(i - 1);
+    if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) inside = !inside;
+  });
+  return inside;
+}
+
+// geo: apre il punto nell'app di mappe scelta sul telefono; con ?q= le app mostrano anche un segnaposto.
+export function geoUri({ lat, lng }) {
+  const at = `${lat.toFixed(6)},${lng.toFixed(6)}`;
+  return `geo:${at}?q=${at}`;
+}
 // Legge "500", "1,5" o "1.5". In metri "1.500" vale millecinquecento.
 // Restituisce i metri, oppure null se il testo non è un raggio valido.
 export function parseRadius(text, unit) {

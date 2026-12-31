@@ -18,7 +18,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: non
 body {
   font: 400 16px/1.4 system-ui, Roboto, sans-serif;
   color: var(--ink);
-  background: #e9ebe7;
+  background: #fbf8f3;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
 }
@@ -30,6 +30,12 @@ body {
 #map .maplibregl-ctrl-bottom-left { right: 0; bottom: env(safe-area-inset-bottom); }
 #map .maplibregl-ctrl-attrib { float: none; margin: 0; background: none; text-align: center; font-size: 11px; line-height: 20px; }
 #map .maplibregl-ctrl-attrib a { color: var(--muted); text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff; }
+
+/* La mia posizione: pulsante in alto a destra e punto blu, che non deve fermare i tocchi */
+#map .maplibregl-ctrl-top-right { top: env(safe-area-inset-top); }
+#map .maplibregl-ctrl-top-right .maplibregl-ctrl { margin: 12px 12px 0 0; border-radius: 50%; box-shadow: var(--shadow); }
+#map .maplibregl-ctrl-geolocate { width: 54px; height: 54px; border-radius: 50%; }
+#map .maplibregl-user-location-dot, #map .maplibregl-user-location-accuracy-circle { pointer-events: none; }
 
 button, input { font: inherit; color: inherit; }
 button { border: 0; background: none; cursor: pointer; touch-action: manipulation; }
@@ -87,12 +93,11 @@ body:has(.toast:not([hidden])) .hint { visibility: hidden; } /* stesso posto: pr
 /* Legenda: quanti cerchi corrispondono a ogni colore */
 .legend {
   position: fixed;
-  inset: calc(12px + env(safe-area-inset-top)) 0 auto;
+  inset: calc(12px + env(safe-area-inset-top)) auto auto 12px; /* a destra c'è il pulsante della posizione */
   display: flex;
   align-items: center;
   gap: 6px;
   width: fit-content;
-  margin: 0 auto;
   padding: 6px 14px;
   border-radius: 99px;
   background: var(--paper);
